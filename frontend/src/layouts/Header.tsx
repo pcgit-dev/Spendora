@@ -1,85 +1,86 @@
+import { Bell, LogOut } from "lucide-react";
 
-import { Bell } from 'lucide-react'
-
-import { DEMO_USERS } from '@/config/demoUsers'
-import type { DemoUser } from '@/config/demoUsers'
+import type { DemoUser } from "../config/demoUsers";
 
 interface HeaderProps {
-  user: DemoUser
-  onUserChange: (user: DemoUser) => void
+  user: DemoUser;
+  onLogout: () => void;
 }
 
-export default function Header({
-  user,
-  onUserChange,
-}: HeaderProps) {
-
+export default function Header({ user, onLogout }: HeaderProps) {
   return (
-    <header className="flex min-h-16 flex-wrap
-                       items-center justify-between gap-3
-                       border-b bg-white px-4 py-3 md:px-6">
+    <header
+      className="flex items-center
+      justify-between bg-white border-b
+      border-slate-200 px-6 py-4"
+    >
+      {/* Welcome Section */}
 
       <div>
-        <h2 className="text-sm font-semibold text-slate-800">
-          Corporate Workspace
-        </h2>
+        <h1
+          className="text-xl font-semibold
+          text-slate-900"
+        >
+          Welcome back, {user.name.split(" ")[0]}
+        </h1>
 
-        <p className="text-xs text-slate-500">
-          Spend Management Platform
-        </p>
+        <p className="text-sm text-slate-500">Corporate Spend Management</p>
       </div>
 
-      <div className="flex items-center gap-3">
+      {/* Right Header Section */}
 
-        <span className="rounded-md bg-amber-100
-                         px-2 py-1 text-xs text-amber-700">
-          Demo Mode
-        </span>
+      <div className="flex items-center gap-5">
+        {/* Notification Icon */}
 
-        <select
-          aria-label="Switch demonstration user"
-          value={user.id}
-          className="max-w-full rounded-md border
-                     bg-white px-3 py-2 text-sm"
-          onChange={event => {
-            const selectedUser = DEMO_USERS.find(
-              item => item.id === event.target.value
-            )
+        <div className="p-2 text-slate-500">
+          <Bell size={21} />
+        </div>
 
-            if (selectedUser) {
-              onUserChange(selectedUser)
-            }
-          }}
+        <div className="h-9 w-px bg-slate-200" />
+
+        {/* User Profile */}
+
+        <div className="flex items-center gap-3">
+          <div
+            className="flex items-center
+            justify-center h-10 w-10
+            rounded-full bg-blue-100
+            text-blue-700 font-semibold"
+          >
+            {user.initials}
+          </div>
+
+          <div className="hidden sm:block">
+            <p
+              className="text-sm font-semibold
+              text-slate-800"
+            >
+              {user.name}
+            </p>
+
+            <p className="text-xs text-slate-500">{user.roleLabel}</p>
+          </div>
+        </div>
+
+        <div className="h-9 w-px bg-slate-200" />
+
+        {/* Logout Button */}
+
+        <button
+          type="button"
+          onClick={onLogout}
+          title="Logout"
+          className="flex items-center gap-2
+            rounded-lg px-3 py-2 text-sm
+            font-medium text-slate-600
+            hover:bg-red-50 hover:text-red-600
+            transition-colors"
         >
-          {DEMO_USERS.map(item => (
-            <option key={item.id} value={item.id}>
-              {item.name} — {item.roleLabel}
-            </option>
-          ))}
-        </select>
+          <LogOut size={18} />
 
-        <Bell className="h-5 w-5 text-slate-500" />
-
-        <div className="flex h-10 w-10 shrink-0
-                        items-center justify-center
-                        rounded-full bg-blue-100
-                        font-semibold text-blue-700">
-          {user.initials}
-        </div>
-
-        <div className="hidden lg:block">
-
-          <p className="text-sm font-semibold">
-            {user.name}
-          </p>
-
-          <p className="text-xs text-slate-500">
-            {user.roleLabel}
-          </p>
-
-        </div>
-
+          <span className="hidden sm:inline">Logout</span>
+        </button>
       </div>
     </header>
-  )
+  );
 }

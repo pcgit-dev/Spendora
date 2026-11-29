@@ -1,28 +1,37 @@
-import { Routes, Route, Navigate, Link } from 'react-router'
-import AppLayout from '@/layouts/AppLayout'
-import DashboardPage from '@/features/dashboard/DashboardPage'
-import { Card, CardContent } from '@/components/ui/card'
-import CreateRequestPage from '@/features/requests/CreateRequestPage'
-import RequestsPage from '@/features/requests/RequestsPage'
-import ApprovalsPage from '@/features/approvals/ApprovalsPage'
-import FinancePreviewPage from '@/features/finance/FinancePreviewPage'
-import { useOutletContext } from 'react-router'
-import type { ReactNode } from 'react'
-import type { DemoUser } from '@/config/demoUsers'
-import { getHomeRoute } from '@/config/demoUsers'
+import { Routes, Route, Navigate, Link } from "react-router";
+
+import type { ReactNode } from "react";
+
+import AppLayout from "@/layouts/AppLayout";
+
+import DashboardPage from "@/features/dashboard/DashboardPage";
+import CreateRequestPage from "@/features/requests/CreateRequestPage";
+import RequestsPage from "@/features/requests/RequestsPage";
+import ApprovalsPage from "@/features/approvals/ApprovalsPage";
+import FinancePreviewPage from "@/features/finance/FinancePreviewPage";
+
+import { Card, CardContent } from "@/components/ui/card";
+
+import LoginPage from "./features/auth/LoginPage";
+
+import ProtectedRoute from "./auth/ProtectedRoute";
+
+import { useAuth } from "./auth/useAuth";
+
+import type { UserRole } from "./auth/types";
+
+// ---------------------------------------
+// Placeholder Page
+// ---------------------------------------
+
 function PlaceholderPage({ title }: { title: string }) {
   return (
     <div className="space-y-6">
-
-      <h1 className="text-2xl font-bold text-slate-900">
-        {title}
-      </h1>
+      <h1 className="text-2xl font-bold text-slate-900">{title}</h1>
 
       <Card>
         <CardContent className="p-10 text-center">
-          <h2 className="text-lg font-semibold">
-            {title} Module
-          </h2>
+          <h2 className="text-lg font-semibold">{title} Module</h2>
 
           <p className="mt-2 text-sm text-slate-500">
             This module will be implemented in an upcoming step.
@@ -36,76 +45,102 @@ function PlaceholderPage({ title }: { title: string }) {
           </Link>
         </CardContent>
       </Card>
-
     </div>
-  )
+  );
 }
-function EmployeeOnly({
+
+// ---------------------------------------
+// Role-Based Route Protection
+// ---------------------------------------
+
+function RoleGuard({
   children,
+  allowedRoles,
 }: {
-  children: ReactNode
+  children: ReactNode;
+  allowedRoles: UserRole[];
 }) {
+  const { user } = useAuth();
 
-  const user = useOutletContext<DemoUser>()
-
-  if (user.role !== 'EMPLOYEE') {
-    return (
-      <Navigate
-        to={getHomeRoute(user)}
-        replace
-      />
-    )
+  if (!user) {
+    return <Navigate to="/login" replace />;
   }
 
-  return <>{children}</>
+  if (!allowedRoles.includes(user.role)) {
+    return <Navigate to="/dashboard" replace />;
+  }
+
+  return <>{children}</>;
 }
+
+// ---------------------------------------
+// Application Routes
+// ---------------------------------------
+
 export default function App() {
   return (
     <Routes>
+      {/* PUBLIC ROUTE - Outside ProtectedRoute */}
 
-      <Route element={<AppLayout />}>
+      <Route path="/login" element={<LoginPage />} />
 
-        <Route
-          index
-          element={<Navigate to="/dashboard" replace />}
-        />
+      {/* PROTECTED APPLICATION ROUTES */}
 
-        <Route
-          path="dashboard"
-          element={<DashboardPage />}
-        />
+      <Route
+        element={
+          <ProtectedRoute>
+            <AppLayout />
+          </ProtectedRoute>
+        }
+      >
+        {/* Default Route */}
 
-        <Route
-          path="requests"
-          element={
-              <EmployeeOnly>
-                <RequestsPage />
-              </EmployeeOnly>
-           }
-        />
+        <Route index element={<Navigate to="/dashboard" replace />} />
+
+        {/* Dashboard */}
+
+        <Route path="dashboard" element={<DashboardPage />} />
+
+        {/* My Requests */}
+
+        <Route path="requests" element={<RequestsPage />} />
+
+        {/* Create Spend Request */}
+
         <Route
           path="requests/new"
-           element={
-              <EmployeeOnly>
-                <CreateRequestPage />
-              </EmployeeOnly>
-         }
+          element={
+            <RoleGuard allowedRoles={["EMPLOYEE", "MANAGER"]}>
+              <CreateRequestPage />
+            </RoleGuard>
+          }
         />
+
+        {/* Approvals */}
 
         <Route
           path="approvals"
-          element={<ApprovalsPage />}
+          element={
+            <RoleGuard allowedRoles={["MANAGER", "APPROVER"]}>
+              <ApprovalsPage />
+            </RoleGuard>
+          }
         />
+
+        {/* Finance */}
 
         <Route
           path="finance"
-          element={<FinancePreviewPage />}
+          element={
+            <RoleGuard allowedRoles={["FINANCE"]}>
+              <FinancePreviewPage />
+            </RoleGuard>
+          }
         />
 
-        <Route
-          path="reports"
-          element={<PlaceholderPage title="Reports" />}
-        />
+        {/* Upcoming Modules */}
+
+        <Route path="reports" element={<PlaceholderPage title="Reports" />} />
 
         <Route
           path="delegations"
@@ -117,18 +152,12 @@ export default function App() {
           element={<PlaceholderPage title="Audit History" />}
         />
 
-        <Route
-          path="settings"
-          element={<PlaceholderPage title="Settings" />}
-        />
+        <Route path="settings" element={<PlaceholderPage title="Settings" />} />
 
-        <Route
-          path="*"
-          element={<PlaceholderPage title="Page Not Found" />}
-        />
+        {/* Page Not Found */}
 
+        <Route path="*" element={<PlaceholderPage title="Page Not Found" />} />
       </Route>
-
     </Routes>
-  )
+  );
 }
