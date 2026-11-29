@@ -16,7 +16,7 @@ from app.auth import (
     verify_password,
     create_access_token,
 )
-
+from app.rate_limit import check_login_rate_limit
 
 router = APIRouter(
     prefix="/auth",
@@ -35,7 +35,7 @@ def login(
     response: Response,
     db: Annotated[Session, Depends(get_db)],
 ):
-
+    check_login_rate_limit(payload.email)
     user = db.scalar(
         select(User).where(
             User.email == payload.email.strip().lower()

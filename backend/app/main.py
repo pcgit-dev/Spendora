@@ -1,96 +1,94 @@
 
-from typing import Annotated
-
-from fastapi import (
-    FastAPI,
-    Depends,
-    HTTPException,
-)
-
+from fastapi import FastAPI, Depends, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 
 from sqlalchemy import text
-from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.config import settings
 from app.database import get_db
-from app.modules.master_data.routes import (
-    router as master_data_router
-)
 from app.auth import get_current_user
-from app.auth_routes import (
-    router as auth_router
-)
 
-from app.modules.spend.routes import (
-    router as spend_router
-)
+from app.auth_routes import router as auth_router
+from app.modules.master_data.routes import router as master_data_router
+from app.modules.spend.routes import router as spend_router
+from app.modules.approvals.routes import router as approvals_router
+from app.modules.finance.routes import router as finance_router
 
-from app.modules.approvals.routes import (
-    router as approvals_router
-)
 
-from app.modules.finance.routes import (
-    router as finance_router
-)
+# ==========================================
+# FastAPI Application Configuration
+# ==========================================
+
 app = FastAPI(
     title=settings.app_name,
-    description="Corporate Spend Management Platform",
+    description="Spendora - Corporate Spend Management Platform",
     version="0.1.0",
+
+    docs_url=(
+        "/docs"
+        if settings.enable_api_docs
+        else None
+    ),
+
+    redoc_url=(
+        "/redoc"
+        if settings.enable_api_docs
+        else None
+    ),
+
+    openapi_url=(
+        "/openapi.json"
+        if settings.enable_api_docs
+        else None
+    ),
 )
 
 
-app.include_router(
-    auth_router,
-    prefix=settings.api_prefix
-)
+# ==========================================
+# CORS Middleware
+# ==========================================
 
-app.include_router(
-    master_data_router,
-    prefix=settings.api_prefix,
-    dependencies=[Depends(get_current_user)]
-)
-
-app.include_router(
-    spend_router,
-    prefix=settings.api_prefix
-)
-
-app.include_router(
-    approvals_router,
-    prefix=settings.api_prefix
-)
-
-app.include_router(
-    finance_router,
-    prefix=settings.api_prefix
-)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:5173",
-        "http://127.0.0.1:5173",
-    ],
+
+    allow_origins=settings.cors_origins,
+
     allow_credentials=False,
-    allow_methods=["*"],
-    allow_headers=["*"],
+
+    allow_methods=[
+        "GET",
+        "POST",
+        "OPTIONS",
+    ],
+
+    allow_headers=[
+        "Authorization",
+        "Content-Type",
+    ],
 )
 
-#Checks whether the backend application is running
-@app.get("/health")
-def health_check():
+
+# ==========================================
+# Application Health Check
+# ==========================================
+
+@app.get("/health", tags=["Health"])
+def health():
 
     return {
         "status": "UP",
-        "service": "spendora-api"
+        "service": "spendora-api",
     }
 
-#Checks whether the application can communicate with PostgreSQL
-@app.get("/ready")
-def readiness_check(
-    db: Annotated[Session, Depends(get_db)]
-):
+
+# ==========================================
+# Database Readiness Check
+# ==========================================
+
+@app.get("/ready", tags=["Health"])
+def readiness(db: Session = Depends(get_db)):
 
     try:
 
@@ -98,12 +96,65 @@ def readiness_check(
 
         return {
             "status": "READY",
-            "database": "CONNECTED"
+            "database": "CONNECTED",
         }
 
     except SQLAlchemyError:
 
         raise HTTPException(
             status_code=503,
-            detail="Database unavailable"
+            detail="Database unavailable",
         )
+
+
+# ==========================================
+# Authentication Router
+# ==========================================
+
+app.include_router(
+    auth_router,
+    prefix=settings.api_prefix,
+)
+
+
+# ==========================================
+# Master Data Router
+# ==========================================
+
+app.include_router(
+    master_data_router,
+    prefix=settings.api_prefix,
+    dependencies=[
+        Depends(get_current_user)
+    ],
+)
+
+
+# ==========================================
+# Spend Request Router
+# ==========================================
+
+app.include_router(
+    spend_router,
+    prefix=settings.api_prefix,
+)
+
+
+# ==========================================
+# Approvals Router
+# ==========================================
+
+app.include_router(
+    approvals_router,
+    prefix=settings.api_prefix,
+)
+
+
+# ==========================================
+# Finance Router
+# ==========================================
+
+app.include_router(
+    finance_router,
+    prefix=settings.api_prefix,
+)
