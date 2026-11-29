@@ -8,7 +8,8 @@ from pydantic import (
     Field,
     model_validator,
 )
-
+from datetime import datetime
+from typing import Any
 
 class SpendRequestCreate(BaseModel):
 
@@ -84,3 +85,90 @@ class SpendRequestCreate(BaseModel):
                 )
 
         return self
+
+class ApprovalTaskResponse(BaseModel):
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    request_version: int
+
+    approver_id: str
+    approver_name: str
+    approval_role: str
+
+    sequence: int
+    status: str
+
+    reason: str | None
+    decided_at: datetime | None
+
+
+class ApprovalPreviewItem(BaseModel):
+
+    approver_id: str
+    approver_name: str
+    approval_role: str
+    sequence: int
+
+
+class ApprovalPreviewResponse(BaseModel):
+
+    amount_usd: Decimal
+    usd_rate: Decimal
+    threshold_usd: Decimal
+
+    approvers: list[ApprovalPreviewItem]
+
+
+class SpendRequestResponse(BaseModel):
+
+    id: str
+    version: int
+
+    requester_id: str
+    requester_name: str
+    department: str
+
+    title: str
+    amount: Decimal
+    currency_code: str
+
+    amount_usd: Decimal
+    usd_rate: Decimal
+
+    category_id: str
+    category_name: str
+
+    supplier: str
+
+    project_id: str | None
+    project_name: str | None
+
+    trip_id: str | None
+    trip_name: str | None
+
+    justification: str
+    quote_name: str | None
+    no_quote_reason: str | None
+
+    status: str
+    created_at: datetime
+    updated_at: datetime
+
+    approval_tasks: list[ApprovalTaskResponse]
+
+
+class AuditEventResponse(BaseModel):
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    request_id: str
+    request_version: int
+
+    actor_id: str
+    action: str
+    event_details: dict[str, Any]
+
+    created_at: datetime
