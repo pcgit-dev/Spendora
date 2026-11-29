@@ -1,577 +1,899 @@
+import { useState } from "react";
 
-import { useState } from 'react'
-import { useOutletContext } from 'react-router'
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 
 import {
-  Clock,
-  CheckCircle,
-  FileText,
   ClipboardCheck,
-} from 'lucide-react'
+  CheckCircle,
+  XCircle,
+  Clock,
+  Eye,
+  RefreshCw,
+  Loader2,
+  Search,
+} from "lucide-react";
 
-import { Button } from '@/components/ui/button'
-import { Textarea } from '@/components/ui/textarea'
-import { Label } from '@/components/ui/label'
-
-import {
-  Card,
-  CardHeader,
-  CardTitle,
-  CardContent,
-} from '@/components/ui/card'
-
-import type { DemoUser } from '@/config/demoUsers'
-
-import type {
-  SpendRequest,
-} from '@/features/requests/types'
+import { useAuth } from "../../auth/useAuth";
 
 import {
-  getRequests,
-  getCurrentApprover,
-  recordDecision,
-} from '@/features/requests/requestService'
+  getPendingApprovals,
+  getCompletedApprovals,
+  submitApprovalDecision,
+} from "../../api/approvalsApi";
 
-import ApprovalHistory from './ApprovalHistory'
+import { getApiErrorMessage } from "../../api/client";
 
-function formatAmount(request: SpendRequest) {
-  return new Intl.NumberFormat('en-US', {
-    style: 'currency',
-    currency: request.currency,
-  }).format(request.amount)
+import RequestDetails from "../requests/RequestDetails";
+
+import type { ApprovalDecision, ApprovalDecisionPayload } from "./apiTypes";
+
+// ---------------------------------------
+// Utility functions
+// ---------------------------------------
+
+const statusStyles: Record<string, string> = {
+  PENDING: "bg-amber-100 text-amber-700",
+  PENDING_APPROVAL: "bg-amber-100 text-amber-700",
+  APPROVED: "bg-green-100 text-green-700",
+  REJECTED: "bg-red-100 text-red-700",
+  WAITING: "bg-slate-100 text-slate-600",
+  CANCELLED: "bg-slate-100 text-slate-600",
+};
+
+function formatAmount(amount: string, currency: string) {
+  return new Intl.NumberFormat("en-US", {
+    style: "currency",
+    currency,
+  }).format(Number(amount));
 }
 
-function ApprovalWorkspace({
-  user,
-}: {
-  user: DemoUser
-}) {
+function formatDate(value: string) {
+  return new Date(value).toLocaleDateString("en-GB", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+  });
+}
 
-  const [requests, setRequests] =
-    useState<SpendRequest[]>(() => getRequests())
+function StatusBadge({ status }: { status: string }) {
+  return (
+    <span
+      className={`inline-flex whitespace-nowrap
+        rounded-full px-3 py-1 text-xs font-semibold
+        ${statusStyles[status] ?? "bg-slate-100 text-slate-600"}`}
+    >
+      {status.replaceAll("_", " ")}
+    </span>
+  );
+}
 
-  const [selectedId, setSelectedId] =
-    useState<string | null>(null)
+// ---------------------------------------
+// Approvals Page
+// ---------------------------------------
 
-  const [showHistory, setShowHistory] = useState(false)
-  const [rejectMode, setRejectMode] = useState(false)
-  const [reason, setReason] = useState('')
-  const [error, setError] = useState('')
-  const [message, setMessage] = useState('')
+export default function ApprovalsPage() {
+  const { user } = useAuth();
 
-  // Requests currently assigned to this user
-  const pendingRequests = requests.filter(
-    request =>
-      getCurrentApprover(request)?.id === user.id
-  )
+  const queryClient = useQueryClient();
 
-  // Requests previously processed by this user
-  const completedRequests = requests.filter(
-    request =>
-      (request.approvalDecisions ?? []).some(
-        decision => decision.approverId === user.id
-      )
-  )
+  const [activeTab, setActiveTab] = useState<"pending" | "completed">(
+    "pending",
+  );
 
-  const visibleRequests = showHistory
-    ? completedRequests
-    : pendingRequests
+  const [search, setSearch] = useState("");
 
-  const selectedRequest =
-    visibleRequests.find(
-      request => request.id === selectedId
-    )
+  const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
 
-  function resetSelection() {
-    setSelectedId(null)
-    setRejectMode(false)
-    setReason('')
-    setError('')
+  const [reason, setReason] = useState("");
+
+  const [notice, setNotice] = useState("");
+
+  const [validationError, setValidationError] = useState("");
+
+  const canApprove = user?.role === "MANAGER" || user?.role === "APPROVER";
+
+  // ---------------------------------------
+  // Pending approval query
+  // ---------------------------------------
+
+  const pendingQuery = useQuery({
+    queryKey: ["approvals", user?.id, "pending"],
+
+    queryFn: ({ signal }) => getPendingApprovals(signal),
+
+    enabled: !!user && canApprove,
+  });
+
+  // ---------------------------------------
+  // Completed approval query
+  // ---------------------------------------
+
+  const completedQuery = useQuery({
+    queryKey: ["approvals", user?.id, "completed"],
+
+    queryFn: ({ signal }) => getCompletedApprovals(signal),
+
+    enabled: !!user && canApprove,
+  });
+
+  // ---------------------------------------
+  // Approval decision mutation
+  // ---------------------------------------
+
+  const decisionMutation = useMutation({
+    mutationFn: ({
+      taskId,
+      payload,
+    }: {
+      taskId: string;
+      payload: ApprovalDecisionPayload;
+    }) => submitApprovalDecision(taskId, payload),
+
+    retry: false,
+
+    onSuccess: (result, variables) => {
+      const decision = variables.payload.decision;
+
+      setNotice(
+        `Decision ${decision.toLowerCase()} recorded successfully. ` +
+          `Current request status: ${result.status.replaceAll("_", " ")}.`,
+      );
+
+      setSelectedTaskId(null);
+      setReason("");
+      setValidationError("");
+    },
+
+    onSettled: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({
+          queryKey: ["approvals"],
+        }),
+
+        queryClient.invalidateQueries({
+          queryKey: ["requests"],
+        }),
+
+        queryClient.invalidateQueries({
+          queryKey: ["dashboard"],
+        }),
+
+        queryClient.invalidateQueries({
+          queryKey: ["finance"],
+        }),
+      ]);
+    },
+  });
+
+  // ---------------------------------------
+  // Access control
+  // ---------------------------------------
+
+  if (!user) {
+    return null;
   }
 
-  function processDecision(
-    decision: 'APPROVED' | 'REJECTED',
-  ) {
+  if (!canApprove) {
+    return (
+      <div
+        className="rounded-lg border
+        border-red-200 bg-red-50 p-6
+        text-red-700"
+      >
+        You do not have permission to access the Approvals workspace.
+      </div>
+    );
+  }
 
-    if (!selectedRequest) return
+  const pending = pendingQuery.data ?? [];
 
-    try {
+  const completed = completedQuery.data ?? [];
 
-      const updatedRequest = recordDecision({
-        requestId: selectedRequest.id,
-        requestVersion: selectedRequest.version,
-        approverId: user.id,
-        decision,
-        reason,
-      })
+  const activeQuery = activeTab === "pending" ? pendingQuery : completedQuery;
 
-      setRequests(current =>
-        current.map(request =>
-          request.id === updatedRequest.id
-            ? updatedRequest
-            : request
-        )
-      )
+  const approvalItems = activeTab === "pending" ? pending : completed;
 
-      if (updatedRequest.status === 'APPROVED') {
+  const isBusy = decisionMutation.isPending;
 
-        setMessage(
-          'Final approval completed. Request is now available to Finance.'
-        )
+  const isRefreshing = pendingQuery.isFetching || completedQuery.isFetching;
 
-      } else if (updatedRequest.status === 'REJECTED') {
+  // ---------------------------------------
+  // Search and filtering
+  // ---------------------------------------
 
-        setMessage('Request rejected successfully.')
+  const searchTerm = search.trim().toLowerCase();
 
-      } else {
+  const filteredItems = approvalItems.filter(({ request }) => {
+    return [
+      request.id,
+      request.title,
+      request.requester_name,
+      request.department,
+      request.category_name,
+      request.supplier,
+    ].some((value) => value.toLowerCase().includes(searchTerm));
+  });
 
-        setMessage(
-          'Approved. The request is now awaiting the next approver.'
-        )
+  const selectedItem = approvalItems.find(
+    (item) => item.task.id === selectedTaskId,
+  );
 
-      }
+  // ---------------------------------------
+  // Page actions
+  // ---------------------------------------
 
-      resetSelection()
+  function changeTab(tab: "pending" | "completed") {
+    if (isBusy) return;
 
-    } catch (error) {
+    setActiveTab(tab);
+    setSelectedTaskId(null);
+    setSearch("");
+    setReason("");
+    setValidationError("");
 
-      setError(
-        error instanceof Error
-          ? error.message
-          : 'Unable to process decision'
-      )
+    decisionMutation.reset();
+  }
 
+  function reviewRequest(taskId: string) {
+    if (isBusy) return;
+
+    setSelectedTaskId(taskId);
+    setReason("");
+    setNotice("");
+    setValidationError("");
+
+    decisionMutation.reset();
+  }
+
+  function closeDetails() {
+    if (isBusy) return;
+
+    setSelectedTaskId(null);
+    setReason("");
+    setValidationError("");
+
+    decisionMutation.reset();
+  }
+
+  function refreshApprovals() {
+    void queryClient.invalidateQueries({
+      queryKey: ["approvals"],
+    });
+
+    void queryClient.invalidateQueries({
+      queryKey: ["requests"],
+    });
+  }
+
+  // ---------------------------------------
+  // Approve or reject request
+  // ---------------------------------------
+
+  function handleDecision(decision: ApprovalDecision) {
+    if (!selectedItem || isBusy || activeTab !== "pending") {
+      return;
     }
+
+    setValidationError("");
+    setNotice("");
+
+    decisionMutation.reset();
+
+    if (
+      selectedItem.task.status !== "PENDING" ||
+      selectedItem.request.status !== "PENDING_APPROVAL"
+    ) {
+      setValidationError(
+        "This request is no longer pending approval. Please refresh.",
+      );
+
+      return;
+    }
+
+    if (decision === "REJECTED" && !reason.trim()) {
+      setValidationError("A rejection reason is mandatory.");
+
+      return;
+    }
+
+    if (reason.trim().length > 2000) {
+      setValidationError("Comments cannot exceed 2000 characters.");
+
+      return;
+    }
+
+    const confirmed = window.confirm(
+      `${decision === "APPROVED" ? "Approve" : "Reject"} ` +
+        `"${selectedItem.request.title}" for ` +
+        `${formatAmount(
+          selectedItem.request.amount,
+          selectedItem.request.currency_code,
+        )}?`,
+    );
+
+    if (!confirmed) return;
+
+    decisionMutation.mutate({
+      taskId: selectedItem.task.id,
+
+      payload: {
+        decision,
+
+        request_version: selectedItem.task.request_version,
+
+        reason: reason.trim() || null,
+      },
+    });
   }
+
+  // ---------------------------------------
+  // Page layout
+  // ---------------------------------------
 
   return (
-    <div className="space-y-6">
+    <div className="min-w-0 space-y-6">
+      {/* Page header */}
 
-      {/* Page heading */}
-      <div>
-        <h1 className="text-2xl font-bold text-slate-900">
-          Waiting for Me
-        </h1>
+      <div
+        className="flex flex-wrap
+        items-center justify-between gap-4"
+      >
+        <div>
+          <h1
+            className="text-2xl font-bold
+            text-slate-900"
+          >
+            Approvals
+          </h1>
 
-        <p className="text-sm text-slate-500">
-          {user.name} · {user.roleLabel}
-        </p>
+          <p
+            className="mt-1 text-sm
+            text-slate-500"
+          >
+            Review and manage expenditure requests assigned to you.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={refreshApprovals}
+          disabled={isRefreshing || isBusy}
+          className="inline-flex items-center
+            gap-2 rounded-lg border
+            border-slate-300 bg-white
+            px-4 py-2.5 text-sm
+            hover:bg-slate-100 disabled:opacity-50"
+        >
+          <RefreshCw size={17} className={isRefreshing ? "animate-spin" : ""} />
+          Refresh
+        </button>
       </div>
 
       {/* Summary cards */}
+
       <div className="grid gap-4 sm:grid-cols-2">
+        <div
+          className="flex items-center
+          justify-between rounded-xl
+          border border-slate-200
+          bg-white p-6 shadow-sm"
+        >
+          <div>
+            <p className="text-sm text-slate-500">Pending Approvals</p>
 
-        <Card>
-          <CardContent className="flex items-center
-                                  justify-between p-5">
+            <p
+              className="mt-2 text-3xl
+              font-bold text-amber-600"
+            >
+              {pendingQuery.isPending || pendingQuery.isError
+                ? "—"
+                : pending.length}
+            </p>
+          </div>
 
-            <div>
-              <p className="text-sm text-slate-500">
-                Pending Approvals
-              </p>
+          <div
+            className="rounded-xl
+            bg-amber-50 p-3"
+          >
+            <Clock size={27} className="text-amber-600" />
+          </div>
+        </div>
 
-              <p className="mt-2 text-3xl font-bold
-                            text-amber-600">
-                {pendingRequests.length}
-              </p>
-            </div>
+        <div
+          className="flex items-center
+          justify-between rounded-xl
+          border border-slate-200
+          bg-white p-6 shadow-sm"
+        >
+          <div>
+            <p className="text-sm text-slate-500">Completed Approvals</p>
 
-            <Clock className="h-8 w-8 text-amber-500" />
+            <p
+              className="mt-2 text-3xl
+              font-bold text-green-600"
+            >
+              {completedQuery.isPending || completedQuery.isError
+                ? "—"
+                : completed.length}
+            </p>
+          </div>
 
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardContent className="flex items-center
-                                  justify-between p-5">
-
-            <div>
-              <p className="text-sm text-slate-500">
-                Decisions Completed
-              </p>
-
-              <p className="mt-2 text-3xl font-bold
-                            text-green-600">
-                {completedRequests.length}
-              </p>
-            </div>
-
-            <CheckCircle className="h-8 w-8 text-green-500" />
-
-          </CardContent>
-        </Card>
-
+          <div
+            className="rounded-xl
+            bg-green-50 p-3"
+          >
+            <ClipboardCheck size={27} className="text-green-600" />
+          </div>
+        </div>
       </div>
 
-      {/* Success message */}
-      {message && (
+      {/* Success notification */}
+
+      {notice && (
         <div
           role="status"
-          className="rounded-lg border border-green-200
-                     bg-green-50 p-4 text-sm text-green-700"
+          className="flex items-center gap-3
+            rounded-lg border border-green-200
+            bg-green-50 p-4 text-sm
+            text-green-700"
         >
-          {message}
+          <CheckCircle size={20} className="shrink-0" />
+
+          {notice}
         </div>
       )}
 
-      {/* Queue tabs */}
-      <div className="flex flex-wrap gap-3">
+      {/* Decision API error */}
 
-        <Button
-          variant={!showHistory ? 'default' : 'outline'}
-          onClick={() => {
-            setShowHistory(false)
-            resetSelection()
-            setMessage('')
-          }}
+      {decisionMutation.isError && (
+        <div
+          role="alert"
+          className="rounded-lg border
+            border-red-200 bg-red-50
+            p-4 text-sm text-red-700"
         >
-          Pending Approvals ({pendingRequests.length})
-        </Button>
+          <p>{getApiErrorMessage(decisionMutation.error)}</p>
 
-        <Button
-          variant={showHistory ? 'default' : 'outline'}
-          onClick={() => {
-            setShowHistory(true)
-            resetSelection()
-            setMessage('')
-          }}
+          <p className="mt-2">
+            Refresh the approval queue and verify the current status before
+            retrying.
+          </p>
+        </div>
+      )}
+
+      {/* Approval tabs */}
+
+      <div
+        className="flex flex-wrap gap-2
+        border-b border-slate-200 pb-3"
+      >
+        <button
+          type="button"
+          disabled={isBusy}
+          onClick={() => changeTab("pending")}
+          className={`rounded-lg px-4 py-2.5
+            text-sm font-medium
+            ${
+              activeTab === "pending"
+                ? "bg-blue-600 text-white"
+                : "bg-white text-slate-600 hover:bg-slate-100"
+            }
+            disabled:opacity-50`}
         >
-          My Decisions ({completedRequests.length})
-        </Button>
+          Pending Approvals
+          {!pendingQuery.isPending &&
+            !pendingQuery.isError &&
+            ` (${pending.length})`}
+        </button>
 
+        <button
+          type="button"
+          disabled={isBusy}
+          onClick={() => changeTab("completed")}
+          className={`rounded-lg px-4 py-2.5
+            text-sm font-medium
+            ${
+              activeTab === "completed"
+                ? "bg-blue-600 text-white"
+                : "bg-white text-slate-600 hover:bg-slate-100"
+            }
+            disabled:opacity-50`}
+        >
+          Completed Approvals
+          {!completedQuery.isPending &&
+            !completedQuery.isError &&
+            ` (${completed.length})`}
+        </button>
       </div>
 
-      {/* Approval work queue */}
-      <div className="grid gap-6 xl:grid-cols-[1fr_2fr]">
+      {/* Loading state */}
 
-        <Card>
-          <CardHeader>
-            <CardTitle>
-              {showHistory
-                ? 'Completed Decisions'
-                : 'Approval Queue'}
-            </CardTitle>
-          </CardHeader>
+      {activeQuery.isPending && (
+        <div
+          className="flex items-center
+          justify-center gap-3 rounded-xl
+          border border-slate-200
+          bg-white p-12 text-slate-500"
+        >
+          <Loader2 className="animate-spin" />
+          Loading approvals...
+        </div>
+      )}
 
-          <CardContent className="space-y-3">
+      {/* Queue error */}
 
-            {visibleRequests.length === 0 && (
+      {activeQuery.isError && (
+        <div
+          role="alert"
+          className="rounded-lg border
+            border-red-200 bg-red-50
+            p-4 text-sm text-red-700"
+        >
+          <p>{getApiErrorMessage(activeQuery.error)}</p>
 
-              <div className="py-10 text-center">
+          <button
+            type="button"
+            onClick={() => activeQuery.refetch()}
+            className="mt-3 font-medium underline"
+          >
+            Try Again
+          </button>
+        </div>
+      )}
 
-                <ClipboardCheck className="mx-auto mb-3
-                                           h-10 w-10
-                                           text-slate-300" />
+      {!activeQuery.isPending && !activeQuery.isError && (
+        <div
+          className="rounded-xl
+          border border-slate-200
+          bg-white shadow-sm"
+        >
+          {/* Search */}
 
-                <p className="text-sm text-slate-500">
-                  No requests to display.
-                </p>
+          <div
+            className="border-b
+            border-slate-200 p-4"
+          >
+            <div className="relative max-w-lg">
+              <Search
+                size={18}
+                className="absolute left-3
+                  top-3 text-slate-400"
+              />
 
-              </div>
+              <input
+                type="search"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                aria-label="Search approval requests"
+                placeholder="Search request, employee or department..."
+                className="w-full rounded-lg
+                  border border-slate-300
+                  py-2.5 pl-10 pr-3 text-sm
+                  outline-none focus:ring-2
+                  focus:ring-blue-500"
+              />
+            </div>
+          </div>
 
-            )}
+          {/* Empty state */}
 
-            {visibleRequests.map(request => (
+          {filteredItems.length === 0 ? (
+            <div
+              className="flex flex-col
+              items-center justify-center
+              gap-3 p-12 text-center"
+            >
+              <ClipboardCheck size={46} className="text-slate-300" />
 
-              <button
-                type="button"
-                key={request.id}
-                className={`w-full rounded-lg border
-                            p-4 text-left transition-colors
-                            ${
-                              selectedId === request.id
-                                ? 'border-blue-500 bg-blue-50'
-                                : 'hover:bg-slate-50'
-                            }`}
-                onClick={() => {
-                  setSelectedId(request.id)
-                  setRejectMode(false)
-                  setReason('')
-                  setError('')
-                  setMessage('')
-                }}
+              <h3
+                className="font-semibold
+                text-slate-700"
               >
+                {approvalItems.length === 0
+                  ? activeTab === "pending"
+                    ? "No pending approvals"
+                    : "No completed approvals"
+                  : "No matching requests"}
+              </h3>
 
-                <p className="text-xs text-blue-600">
-                  {request.id.slice(0, 12).toUpperCase()}
-                </p>
-
-                <p className="mt-2 font-semibold">
-                  {request.title}
-                </p>
-
-                <p className="mt-1 text-xs text-slate-500">
-                  {request.requester} · {request.category}
-                </p>
-
-                <p className="mt-3 text-lg font-bold">
-                  {formatAmount(request)}
-                </p>
-
-              </button>
-
-            ))}
-
-          </CardContent>
-        </Card>
-
-        {/* Selected request */}
-        <div className="space-y-6">
-
-          {!selectedRequest ? (
-
-            <Card>
-              <CardContent className="py-20 text-center">
-
-                <FileText className="mx-auto mb-4
-                                     h-12 w-12 text-slate-300" />
-
-                <p className="font-semibold">
-                  Select a request
-                </p>
-
-                <p className="mt-2 text-sm text-slate-500">
-                  Select a request from the queue to review it.
-                </p>
-
-              </CardContent>
-            </Card>
-
+              <p
+                className="text-sm
+                text-slate-500"
+              >
+                {approvalItems.length === 0
+                  ? "Requests assigned to you will appear here."
+                  : "Try changing your search."}
+              </p>
+            </div>
           ) : (
+            <div className="overflow-x-auto">
+              <table
+                className="w-full
+                min-w-[950px] text-left text-sm"
+              >
+                <thead
+                  className="bg-slate-50
+                  text-xs uppercase text-slate-500"
+                >
+                  <tr>
+                    <th className="px-5 py-4">Request</th>
 
-            <>
+                    <th className="px-5 py-4">Requested By</th>
 
-              <Card>
-                <CardHeader>
+                    <th className="px-5 py-4">Amount</th>
 
-                  <p className="text-xs text-slate-500">
-                    {selectedRequest.id.slice(0, 12).toUpperCase()}
-                    {' · Version '}
-                    {selectedRequest.version}
-                  </p>
+                    <th className="px-5 py-4">Submitted</th>
 
-                  <CardTitle>
-                    {selectedRequest.title}
-                  </CardTitle>
+                    <th className="px-5 py-4">My Decision</th>
 
-                </CardHeader>
+                    <th className="px-5 py-4">Request Status</th>
 
-                <CardContent className="space-y-5">
+                    <th className="px-5 py-4">Action</th>
+                  </tr>
+                </thead>
 
-                  <div className="text-3xl font-bold
-                                  text-slate-900">
-                    {formatAmount(selectedRequest)}
-                  </div>
-
-                  <div className="grid gap-4 sm:grid-cols-2">
-
-                    {[
-                      ['Requester', selectedRequest.requester],
-                      ['Department', selectedRequest.department],
-                      ['Category', selectedRequest.category],
-                      ['Project', selectedRequest.project || 'N/A'],
-                      ['Trip', selectedRequest.trip || 'N/A'],
-                      ['Supplier', selectedRequest.supplier || 'N/A'],
-                      ['Status', selectedRequest.status.replaceAll('_', ' ')],
-                    ].map(([label, value]) => (
-
-                      <div key={label}>
-
-                        <p className="text-sm text-slate-500">
-                          {label}
+                <tbody
+                  className="divide-y
+                  divide-slate-200"
+                >
+                  {filteredItems.map(({ task, request }) => (
+                    <tr
+                      key={task.id}
+                      className={
+                        selectedTaskId === task.id
+                          ? "bg-blue-50"
+                          : "hover:bg-slate-50"
+                      }
+                    >
+                      <td className="px-5 py-4">
+                        <p
+                          className="font-medium
+                          text-slate-900"
+                        >
+                          {request.title}
                         </p>
 
-                        <p className="font-medium">
-                          {value}
+                        <p
+                          className="mt-1 text-xs
+                          text-slate-500"
+                        >
+                          {request.category_name}
                         </p>
+                      </td>
 
-                      </div>
+                      <td className="px-5 py-4">
+                        <p className="font-medium">{request.requester_name}</p>
 
-                    ))}
-
-                  </div>
-
-                  <div className="border-t pt-4">
-
-                    <p className="text-sm text-slate-500">
-                      Business Justification
-                    </p>
-
-                    <p className="mt-2 break-words text-sm">
-                      {selectedRequest.justification}
-                    </p>
-
-                  </div>
-
-                  <div className="rounded-lg bg-slate-100 p-4">
-
-                    <p className="font-medium">
-                      Supporting Quotation
-                    </p>
-
-                    <p className="mt-2 break-words text-sm">
-                      {selectedRequest.quoteName ||
-                       selectedRequest.noQuoteReason}
-                    </p>
-
-                    {selectedRequest.quoteName && (
-                      <p className="mt-1 text-xs text-slate-500">
-                        Demo: filename reference only.
-                      </p>
-                    )}
-
-                  </div>
-
-                </CardContent>
-              </Card>
-
-              <Card>
-                <CardHeader>
-                  <CardTitle>Approval Progress</CardTitle>
-                </CardHeader>
-
-                <CardContent>
-
-                  <ApprovalHistory request={selectedRequest} />
-
-                </CardContent>
-              </Card>
-
-              {!showHistory && (
-
-                <Card>
-                  <CardContent className="space-y-4 p-5">
-
-                    <h3 className="font-semibold">
-                      Your Decision
-                    </h3>
-
-                    {rejectMode ? (
-
-                      <>
-
-                        <Label htmlFor="rejectionReason">
-                          Rejection Reason *
-                        </Label>
-
-                        <Textarea
-                          id="rejectionReason"
-                          rows={4}
-                          value={reason}
-                          onChange={event =>
-                            setReason(event.target.value)
-                          }
-                          placeholder="Explain why this request is rejected"
-                        />
-
-                        <div className="flex flex-wrap gap-3">
-
-                          <Button
-                            variant="outline"
-                            onClick={() => {
-                              setRejectMode(false)
-                              setReason('')
-                              setError('')
-                            }}
-                          >
-                            Cancel
-                          </Button>
-
-                          <Button
-                            variant="destructive"
-                            disabled={!reason.trim()}
-                            onClick={() =>
-                              processDecision('REJECTED')
-                            }
-                          >
-                            Confirm Rejection
-                          </Button>
-
-                        </div>
-
-                      </>
-
-                    ) : (
-
-                      <div className="grid gap-3 sm:grid-cols-2">
-
-                        <Button
-                          variant="outline"
-                          className="border-red-500 text-red-600"
-                          onClick={() => setRejectMode(true)}
+                        <p
+                          className="mt-1 text-xs
+                          text-slate-500"
                         >
-                          Reject Request
-                        </Button>
+                          {request.department}
+                        </p>
+                      </td>
 
-                        <Button
-                          className="bg-green-600 hover:bg-green-700"
-                          onClick={() =>
-                            processDecision('APPROVED')
-                          }
+                      <td
+                        className="whitespace-nowrap
+                        px-5 py-4 font-semibold"
+                      >
+                        {formatAmount(request.amount, request.currency_code)}
+
+                        <p
+                          className="mt-1 text-xs
+                          font-normal text-slate-500"
                         >
-                          Approve Request
-                        </Button>
+                          USD equivalent:{" "}
+                          {formatAmount(request.amount_usd, "USD")}
+                        </p>
+                      </td>
 
-                      </div>
+                      <td
+                        className="whitespace-nowrap
+                        px-5 py-4 text-slate-600"
+                      >
+                        {formatDate(request.created_at)}
+                      </td>
 
-                    )}
+                      <td className="px-5 py-4">
+                        <StatusBadge status={task.status} />
+                      </td>
 
-                    {error && (
-                      <p role="alert" className="text-sm text-red-600">
-                        {error}
-                      </p>
-                    )}
+                      <td className="px-5 py-4">
+                        <StatusBadge status={request.status} />
+                      </td>
 
-                    <p className="text-xs text-slate-500">
-                      Your decision will be recorded against
-                      this request version.
-                    </p>
+                      <td className="px-5 py-4">
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => reviewRequest(task.id)}
+                          className="inline-flex
+                            items-center gap-2
+                            rounded-md px-3 py-2
+                            font-medium text-blue-600
+                            hover:bg-blue-100
+                            disabled:opacity-50"
+                        >
+                          <Eye size={16} />
 
-                  </CardContent>
-                </Card>
-
-              )}
-
-            </>
-
+                          {activeTab === "pending" ? "Review" : "View"}
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           )}
 
+          <div
+            className="border-t
+            border-slate-200 px-5 py-4
+            text-xs text-slate-500"
+          >
+            Showing {filteredItems.length} of {approvalItems.length} approval
+            tasks
+          </div>
         </div>
+      )}
 
-      </div>
+      {/* Request review section */}
+
+      {selectedItem && (
+        <div className="space-y-4">
+          <RequestDetails
+            key={selectedItem.request.id}
+            requestId={selectedItem.request.id}
+            onClose={closeDetails}
+          />
+
+          {/* Decision panel */}
+
+          <section
+            className="space-y-5
+            rounded-xl border border-slate-200
+            bg-white p-6 shadow-sm"
+          >
+            <div>
+              <h2
+                className="text-lg font-semibold
+                text-slate-900"
+              >
+                Your Approval Decision
+              </h2>
+
+              <p
+                className="mt-1 text-sm
+                text-slate-500"
+              >
+                Approval Level {selectedItem.task.sequence}
+                {" · "}
+                Request Version {selectedItem.task.request_version}
+              </p>
+            </div>
+
+            {activeTab === "pending" &&
+            selectedItem.task.status === "PENDING" &&
+            selectedItem.request.status === "PENDING_APPROVAL" ? (
+              <>
+                <div>
+                  <label
+                    htmlFor="decision-reason"
+                    className="mb-2 block text-sm
+                      font-medium text-slate-700"
+                  >
+                    Decision Comments
+                  </label>
+
+                  <textarea
+                    id="decision-reason"
+                    value={reason}
+                    disabled={isBusy}
+                    onChange={(e) => {
+                      setReason(e.target.value);
+                      setValidationError("");
+                    }}
+                    rows={4}
+                    maxLength={2000}
+                    placeholder="Enter approval comments or rejection reason..."
+                    className="w-full rounded-lg
+                      border border-slate-300 p-3
+                      text-sm outline-none
+                      focus:ring-2 focus:ring-blue-500
+                      disabled:bg-slate-100"
+                  />
+
+                  <p
+                    className="mt-2 text-xs
+                    text-slate-500"
+                  >
+                    Comments are optional for approval and mandatory for
+                    rejection.
+                  </p>
+                </div>
+
+                {validationError && (
+                  <div
+                    role="alert"
+                    className="rounded-lg
+                      bg-red-50 p-3
+                      text-sm text-red-700"
+                  >
+                    {validationError}
+                  </div>
+                )}
+
+                <div
+                  className="flex flex-wrap
+                  justify-end gap-3"
+                >
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => handleDecision("REJECTED")}
+                    className="inline-flex items-center
+                      gap-2 rounded-lg border
+                      border-red-600 px-5 py-2.5
+                      text-sm font-medium
+                      text-red-600 hover:bg-red-50
+                      disabled:opacity-50"
+                  >
+                    <XCircle size={18} />
+                    Reject Request
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => handleDecision("APPROVED")}
+                    className="inline-flex items-center
+                      gap-2 rounded-lg bg-green-600
+                      px-5 py-2.5 text-sm
+                      font-medium text-white
+                      hover:bg-green-700
+                      disabled:opacity-50"
+                  >
+                    {isBusy ? (
+                      <Loader2 size={18} className="animate-spin" />
+                    ) : (
+                      <CheckCircle size={18} />
+                    )}
+
+                    {isBusy ? "Processing..." : "Approve Request"}
+                  </button>
+                </div>
+              </>
+            ) : (
+              <div
+                className="space-y-3
+                rounded-lg bg-slate-50 p-4"
+              >
+                <StatusBadge status={selectedItem.task.status} />
+
+                {selectedItem.task.decided_at && (
+                  <p
+                    className="text-sm
+                    text-slate-500"
+                  >
+                    Decision recorded on{" "}
+                    {new Date(selectedItem.task.decided_at).toLocaleString()}
+                  </p>
+                )}
+
+                {selectedItem.task.reason && (
+                  <p
+                    className="whitespace-pre-wrap
+                    break-words text-sm
+                    text-slate-700"
+                  >
+                    {selectedItem.task.reason}
+                  </p>
+                )}
+              </div>
+            )}
+          </section>
+        </div>
+      )}
     </div>
-  )
-}
-
-export default function ApprovalsPage() {
-
-  const user = useOutletContext<DemoUser>()
-
-  if (
-    user.role !== 'MANAGER' &&
-    user.role !== 'APPROVER'
-  ) {
-    return (
-      <Card>
-        <CardContent className="p-10 text-center">
-
-          <h2 className="font-semibold">
-            Access Restricted
-          </h2>
-
-          <p className="mt-2 text-sm text-slate-500">
-            This workspace is available to authorized approvers.
-          </p>
-
-        </CardContent>
-      </Card>
-    )
-  }
-
-  return (
-    <ApprovalWorkspace
-      key={user.id}
-      user={user}
-    />
-  )
+  );
 }
