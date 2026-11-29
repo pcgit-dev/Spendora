@@ -1,10 +1,10 @@
-//This separates API communication from the React UI components.
 import { api } from "./client";
 
 import type {
   SpendRequestPayload,
   SpendRequestResponse,
   ApprovalPreviewResponse,
+  AuditEventResponse,
 } from "../features/requests/apiTypes";
 
 
@@ -45,7 +45,7 @@ export async function createSpendRequest(
 
 
 // ---------------------------------------
-// Get current user's requests
+// Retrieve paginated requests
 // ---------------------------------------
 
 export async function getMyRequests(
@@ -71,7 +71,41 @@ export async function getMyRequests(
 
 
 // ---------------------------------------
-// Get spend request details
+// Retrieve all user's requests
+// ---------------------------------------
+
+export async function getAllMyRequests(
+  signal?: AbortSignal
+): Promise<SpendRequestResponse[]> {
+
+  const requests: SpendRequestResponse[] = [];
+
+  const limit = 100;
+  let offset = 0;
+
+  while (true) {
+
+    const page = await getMyRequests(
+      offset,
+      limit,
+      signal
+    );
+
+    requests.push(...page);
+
+    if (page.length < limit) {
+      break;
+    }
+
+    offset += limit;
+  }
+
+  return requests;
+}
+
+
+// ---------------------------------------
+// Retrieve request details
 // ---------------------------------------
 
 export async function getRequestDetails(
@@ -82,6 +116,25 @@ export async function getRequestDetails(
   const response =
     await api.get<SpendRequestResponse>(
       `/requests/${encodeURIComponent(requestId)}`,
+      { signal }
+    );
+
+  return response.data;
+}
+
+
+// ---------------------------------------
+// Retrieve audit history
+// ---------------------------------------
+
+export async function getRequestHistory(
+  requestId: string,
+  signal?: AbortSignal
+): Promise<AuditEventResponse[]> {
+
+  const response =
+    await api.get<AuditEventResponse[]>(
+      `/requests/${encodeURIComponent(requestId)}/history`,
       { signal }
     );
 

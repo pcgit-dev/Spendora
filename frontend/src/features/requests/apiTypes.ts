@@ -99,3 +99,12 @@ export interface SpendRequestResponse {
 
   approval_tasks: ApprovalTask[];
 }
+export interface AuditEventResponse {
+  id: string;
+  request_id: string;
+  request_version: number;
+  actor_id: string;
+  action: string;
+  event_details: Record<string, unknown>;
+  created_at: string;
+}
