@@ -2,6 +2,8 @@
 from datetime import datetime
 from decimal import Decimal
 from uuid import uuid4
+from datetime import date
+from sqlalchemy import Date
 from sqlalchemy import (
     String,
     Boolean,
@@ -604,4 +606,186 @@ class AuditEvent(Base):
         DateTime(timezone=True),
         server_default=func.now(),
         index=True
+    )
+
+# ---------------------------------------
+# Invoice
+# ---------------------------------------
+
+class Invoice(Base):
+
+    __tablename__ = "invoices"
+
+    __table_args__ = (
+
+        ForeignKeyConstraint(
+            ["request_id", "request_version"],
+            [
+                "request_versions.request_id",
+                "request_versions.version",
+            ],
+        ),
+
+        UniqueConstraint(
+            "supplier_key",
+            "invoice_number_key",
+            name="uq_supplier_invoice"
+        ),
+
+        CheckConstraint(
+            "amount > 0",
+            name="ck_invoice_positive_amount"
+        ),
+
+        CheckConstraint(
+            "status IN ('MATCHED', 'EXCEPTION')",
+            name="ck_invoice_status"
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(
+        String(50),
+        primary_key=True,
+        default=lambda: f"INV-{uuid4()}"
+    )
+
+    request_id: Mapped[str] = mapped_column(
+        String(50),
+        nullable=False,
+        index=True
+    )
+
+    request_version: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False
+    )
+
+    invoice_number: Mapped[str] = mapped_column(
+        String(100),
+        nullable=False
+    )
+
+    invoice_number_key: Mapped[str] = mapped_column(
+        String(300),
+        nullable=False
+    )
+
+    supplier: Mapped[str] = mapped_column(
+        String(150),
+        nullable=False
+    )
+
+    supplier_key: Mapped[str] = mapped_column(
+        String(450),
+        nullable=False
+    )
+
+    invoice_date: Mapped[date] = mapped_column(
+        Date,
+        nullable=False
+    )
+
+    amount: Mapped[Decimal] = mapped_column(
+        Numeric(18, 2),
+        nullable=False
+    )
+
+    currency_code: Mapped[str] = mapped_column(
+        ForeignKey("currencies.code"),
+        nullable=False
+    )
+
+    file_name: Mapped[str | None] = mapped_column(
+        String(255),
+        nullable=True
+    )
+
+    status: Mapped[str] = mapped_column(
+        String(30),
+        nullable=False
+    )
+
+    exception_reason: Mapped[str | None] = mapped_column(
+        Text,
+        nullable=True
+    )
+
+    created_by: Mapped[str] = mapped_column(
+        ForeignKey("users.id"),
+        nullable=False
+    )
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now()
+    )
+
+
+# ---------------------------------------
+# Payment
+# ---------------------------------------
+
+class Payment(Base):
+
+    __tablename__ = "payments"
+
+    __table_args__ = (
+
+        CheckConstraint(
+            "amount > 0",
+            name="ck_payment_positive_amount"
+        ),
+
+        UniqueConstraint(
+            "invoice_id",
+            "payment_reference_key",
+            name="uq_invoice_payment_reference"
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(
+        String(50),
+        primary_key=True,
+        default=lambda: f"PAY-{uuid4()}"
+    )
+
+    invoice_id: Mapped[str] = mapped_column(
+        ForeignKey("invoices.id"),
+        nullable=False,
+        index=True
+    )
+
+    amount: Mapped[Decimal] = mapped_column(
+        Numeric(18, 2),
+        nullable=False
+    )
+
+    currency_code: Mapped[str] = mapped_column(
+        ForeignKey("currencies.code"),
+        nullable=False
+    )
+
+    payment_date: Mapped[date] = mapped_column(
+        Date,
+        nullable=False
+    )
+
+    payment_reference: Mapped[str] = mapped_column(
+        String(150),
+        nullable=False
+    )
+
+    payment_reference_key: Mapped[str] = mapped_column(
+        String(450),
+        nullable=False
+    )
+
+    recorded_by: Mapped[str] = mapped_column(
+        ForeignKey("users.id"),
+        nullable=False
+    )
+
+    recorded_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now()
     )
